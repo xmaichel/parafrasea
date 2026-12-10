@@ -14,7 +14,7 @@ Selecciona texto → Corregir → ves qué se quitó y qué se añadió → Reem
 - **Diff de cambios en el panel**: cada corrección se muestra en rojo (lo que se quita) y verde (lo que se añade), con contador (`3 cambios`) y leyenda. Pestaña **Texto** para el resultado limpio.
 - **Reemplazar** en la propia página: párrafos, `textarea`, `input` y editores `contenteditable` (Gmail, Notion, WordPress…), con el undo nativo del navegador.
 - Resultado **en streaming** dentro de un panel flotante en Shadow DOM (no rompe el CSS del sitio).
-- **Atajo** `Ctrl+Shift+Y` y **menú contextual** (clic derecho → corregir / redacción / parafrasear / resumir).
+- **Atajo** `Ctrl+Shift+Y` y **menú contextual** (clic derecho → corregir / redacción / parafrasear / resumir). Si no hay nada seleccionado pero el cursor está en un `textarea` o editor, corrige **el campo completo**.
 - **Cualquier proveedor compatible con OpenAI**: OpenAI, DeepSeek, Groq, OpenRouter, Together, LM Studio, Ollama local…
 - La **API key vive sólo en `chrome.storage.local`** y la usa el service worker. El content script nunca la ve; no hay telemetría.
 
@@ -58,7 +58,7 @@ parafrasea/
 
 ```bash
 npm test          # 28 tests unitarios (prompts, parser SSE, errores, diff) — sin navegador
-npm run test:e2e  # 30 comprobaciones E2E en Chromium real con la extensión cargada
+npm run test:e2e  # 33 comprobaciones E2E en Chromium real con la extensión cargada
 ```
 
 El E2E (`tests/e2e/run.mjs`) es la prueba que importa: arranca Chromium con `--load-extension`, sirve el mock en `127.0.0.1:8899` y verifica de verdad:

@@ -393,7 +393,49 @@ async function main() {
       `${cleanResult.count} · ${cleanResult.body.slice(0, 50)}`,
     );
 
-    // ---------- Caso 6: error del proveedor ----------
+    // ---------- Caso 6: atajo sin selección → corrige el campo completo ----------
+    await page.evaluate(`(() => {
+      const t = document.getElementById('ta2');
+      t.focus();
+      window.getSelection()?.removeAllRanges();
+    })()`);
+    const tabId = await evalSW(`(async () => {
+      const tabs = await chrome.tabs.query({ url: 'http://127.0.0.1:${MOCK_PORT}/*' });
+      await chrome.tabs.sendMessage(tabs[0].id, { channel: 'parafrasea', type: 'run-in-page', mode: 'grammar' });
+      return tabs[0].id;
+    })()`);
+    check('El atajo/context-menu llega a la pestaña', typeof tabId === 'number', `tab ${tabId}`);
+
+    await waitFor('panel abierto por el atajo', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-panel')).display !== 'none'`),
+    );
+    const shortcut = await waitFor(
+      'resultado del atajo',
+      async () =>
+        page.evaluate(`(() => {
+          const sr = ${SR};
+          if (sr.querySelector('.pf-caret')) return null;
+          const count = sr.querySelector('.pf-count').textContent;
+          if (!count) return null;
+          return {
+            count,
+            del: [...sr.querySelectorAll('.pf-del')].map((n) => n.textContent.trim()),
+            ins: [...sr.querySelectorAll('.pf-ins')].map((n) => n.textContent.trim()),
+          };
+        })()`),
+      { timeout: 20000 },
+    );
+    check(
+      'Sin selección corrige todo el campo (2 cambios)',
+      /2 cambios/.test(shortcut.count),
+      `${shortcut.count} · del=${JSON.stringify(shortcut.del)} ins=${JSON.stringify(shortcut.ins)}`,
+    );
+
+    await page.evaluate(CLICK_BTN('Reemplazar'));
+    const ta2 = await page.evaluate(`document.getElementById('ta2').value.trim()`);
+    check('Corrige el textarea entero y lo reemplaza', ta2 === 'Ayer hubo un error en la reunión.', ta2);
+
+    // ---------- Caso 7: error del proveedor ----------
     await evalSW(
       `chrome.storage.local.set({ baseUrl: 'http://127.0.0.1:${MOCK_PORT}/fail/v1' }).then(() => 'ok')`,
     );

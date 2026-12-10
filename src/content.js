@@ -559,6 +559,47 @@
     };
   }
 
+  // Campo activo completo (sin selección): permite corregir todo un textarea o
+  // editor con el atajo de teclado, sin tener que seleccionar el texto a mano.
+  function wholeFieldSelection() {
+    const active = document.activeElement;
+    if (!active) return null;
+
+    const isTextField =
+      active.tagName === 'TEXTAREA' ||
+      (active.tagName === 'INPUT' && /^(text|search|url|email|tel)$/i.test(active.type));
+
+    if (isTextField) {
+      const value = active.value || '';
+      if (!value.trim()) return null;
+      return {
+        text: value,
+        range: null,
+        target: active,
+        inputStart: 0,
+        inputEnd: value.length,
+        rect: active.getBoundingClientRect(),
+      };
+    }
+
+    if (active.isContentEditable) {
+      const range = document.createRange();
+      range.selectNodeContents(active);
+      const text = range.toString();
+      if (!text.trim()) return null;
+      return {
+        text,
+        range: range.cloneRange(),
+        target: null,
+        inputStart: 0,
+        inputEnd: 0,
+        rect: active.getBoundingClientRect(),
+      };
+    }
+
+    return null;
+  }
+
   function onMouseUp(e) {
     // Ignora eventos originados en nuestra propia UI (Shadow DOM re-targeting → host).
     if (host && (e.target === host || host.contains(e.target))) return;
@@ -590,8 +631,10 @@
     if (!msg || msg.channel !== CHANNEL) return;
 
     if (msg.type === 'run-in-page') {
-      const current = currentSelection();
+      let current = currentSelection();
+      if (!current) current = wholeFieldSelection(); // atajo sin selección: todo el campo
       if (!current) return;
+      if (current.text.length > 15000) return;
       state.text = current.text.trim();
       state.range = current.range;
       state.target = current.target;
@@ -599,7 +642,7 @@
       state.inputEnd = current.inputEnd;
       ensureUI();
       hideBubble();
-      startRewrite(msg.mode || 'paraphrase');
+      startRewrite(msg.mode || 'grammar');
       return;
     }
 

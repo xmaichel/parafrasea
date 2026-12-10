@@ -28,6 +28,7 @@ Los editores de contenido también se pueden reescribir.
 </div>
 <p id="typo">Las desiciones se tomaron ayer.</p>
 <p id="clean">Esta frase ya está correcta.</p>
+<textarea id="ta2" rows="3" cols="60">Ayer hubo un eror en la reunion.</textarea>
 <script>
   window.__selectionInfo = null;
 </script>
@@ -41,7 +42,13 @@ def extract_source(user_content: str) -> str:
 
 
 # Correcciones deterministas: sólo se aplican en el modo "Corregir".
-FIXES = [("desiciones", "decisiones"), ("haiga", "haya"), ("haber si", "a ver si")]
+FIXES = [
+    ("desiciones", "decisiones"),
+    ("haiga", "haya"),
+    ("haber si", "a ver si"),
+    ("eror", "error"),
+    ("reunion", "reunión"),
+]
 
 
 def apply_fixes(text: str) -> str:
