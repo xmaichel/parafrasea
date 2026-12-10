@@ -1,0 +1,179 @@
+// Service worker: guarda la configuración y llama al proveedor de LLM.
+// El content script NUNCA ve la API key: sólo pide "reescribe este texto".
+
+import { buildMessages, cleanOutput } from './lib/prompts.js';
+import { buildBody, buildHeaders, joinUrl, SSEParser, extractFull, errorFromResponse } from './lib/api.js';
+import { DEFAULTS } from './storage.js';
+
+const inflight = new Map(); // requestId -> AbortController
+
+async function getSettings() {
+  const stored = await chrome.storage.local.get(DEFAULTS);
+  return { ...DEFAULTS, ...stored };
+}
+
+function notify(tabId, requestId, msg) {
+  const payload = { ...msg, requestId, channel: 'parafrasea' };
+  // El tab puede haberse cerrado o navegado: el callback de sendMessage lo reporta, no es fatal.
+  chrome.tabs.sendMessage(tabId, payload).catch(() => {});
+}
+
+async function runRewrite({ text, mode }, tabId, requestId) {
+  if (!tabId) return;
+  if (typeof text !== 'string' || !text.trim()) {
+    notify(tabId, requestId, { type: 'error', error: 'No hay texto para reescribir.' });
+    return;
+  }
+
+  const settings = await getSettings();
+  const controller = new AbortController();
+  inflight.set(requestId, controller);
+
+  try {
+    const url = joinUrl(settings.baseUrl);
+    const headers = buildHeaders({ apiKey: settings.apiKey, baseUrl: settings.baseUrl });
+    const body = buildBody({
+      model: settings.model,
+      messages: buildMessages({
+        text: text.slice(0, 12000),
+        mode,
+        language: settings.language,
+        tone: settings.tone,
+        extraInstructions: settings.extraInstructions,
+      }),
+      temperature: Number(settings.temperature) || 0.7,
+      stream: true,
+    });
+
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(errorFromResponse(res.status, errText));
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    let acc = '';
+
+    if (contentType.includes('text/event-stream') && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const parser = new SSEParser();
+
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunkText = decoder.decode(value, { stream: true });
+        for (const delta of parser.push(chunkText)) {
+          acc += delta;
+          notify(tabId, requestId, { type: 'delta', delta });
+        }
+      }
+      // Resto del buffer (línea final sin salto)
+      for (const delta of parser.push('\n')) {
+        acc += delta;
+        notify(tabId, requestId, { type: 'delta', delta });
+      }
+    } else {
+      const json = await res.json();
+      acc = extractFull(json);
+      if (acc) notify(tabId, requestId, { type: 'delta', delta: acc });
+    }
+
+    notify(tabId, requestId, { type: 'done', text: cleanOutput(acc) });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      notify(tabId, requestId, { type: 'aborted' });
+    } else {
+      notify(tabId, requestId, { type: 'error', error: err?.message || 'Error desconocido' });
+    }
+  } finally {
+    inflight.delete(requestId);
+  }
+}
+
+async function testConnection(settings) {
+  try {
+    const url = joinUrl(settings.baseUrl);
+    const headers = buildHeaders({ apiKey: settings.apiKey, baseUrl: settings.baseUrl });
+    const body = buildBody({
+      model: settings.model,
+      messages: [
+        { role: 'system', content: 'Responde sólo con la palabra OK.' },
+        { role: 'user', content: 'ping' },
+      ],
+      temperature: 0,
+      stream: false,
+      maxTokens: 5,
+    });
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { ok: false, error: errorFromResponse(res.status, errText) };
+    }
+    const json = await res.json();
+    const sample = cleanOutput(extractFull(json));
+    return { ok: true, model: settings.model, sample: sample.slice(0, 40) };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Error desconocido' };
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'rewrite') {
+    const tabId = sender?.tab?.id;
+    runRewrite(msg.payload || {}, tabId, msg.requestId);
+    return; // respuesta asíncrona vía tabs.sendMessage
+  }
+
+  if (msg.type === 'cancel') {
+    inflight.get(msg.requestId)?.abort();
+    return;
+  }
+
+  if (msg.type === 'test-connection') {
+    testConnection(msg.settings || DEFAULTS).then(sendResponse);
+    return true; // canal abierto para respuesta asíncrona
+  }
+
+  if (msg.type === 'open-options') {
+    chrome.runtime.openOptionsPage();
+    return;
+  }
+});
+
+// ---- Menú contextual y atajo de teclado ----
+
+function triggerRewrite(tab) {
+  if (!tab?.id) return;
+  chrome.tabs
+    .sendMessage(tab.id, { channel: 'parafrasea', type: 'run-in-page', mode: 'paraphrase' })
+    .catch(() => {});
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: 'parafrasea-rewrite',
+    title: 'Parafrasear selección',
+    contexts: ['selection'],
+  });
+  chrome.contextMenus.create({
+    id: 'parafrasea-summarize',
+    title: 'Resumir selección',
+    contexts: ['selection'],
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (!tab?.id) return;
+  const mode = info.menuItemId === 'parafrasea-summarize' ? 'summarize' : 'paraphrase';
+  chrome.tabs
+    .sendMessage(tab.id, { channel: 'parafrasea', type: 'run-in-page', mode })
+    .catch(() => {});
+});
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'rewrite-selection') triggerRewrite(tab);
+});

@@ -1,0 +1,66 @@
+import { DEFAULTS } from './storage.js';
+
+const $ = (id) => document.getElementById(id);
+const FIELDS = ['baseUrl', 'apiKey', 'model', 'temperature', 'language', 'tone', 'extraInstructions'];
+
+function setStatus(text, kind) {
+  const s = $('status');
+  s.textContent = text;
+  s.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+async function load() {
+  const stored = await chrome.storage.local.get(DEFAULTS);
+  const settings = { ...DEFAULTS, ...stored };
+  for (const key of FIELDS) {
+    const input = $(key);
+    if (!input) continue;
+    input.value = settings[key] ?? '';
+  }
+}
+
+function read() {
+  const out = {};
+  for (const key of FIELDS) {
+    const input = $(key);
+    if (!input) continue;
+    out[key] = key === 'temperature' ? Number(input.value) : input.value.trim();
+  }
+  return out;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  load();
+
+  $('presets').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-base]');
+    if (!btn) return;
+    $('baseUrl').value = btn.dataset.base;
+    $('model').value = btn.dataset.model;
+    setStatus('Preset aplicado. Guarda para confirmar.', 'ok');
+  });
+
+  $('save').addEventListener('click', async () => {
+    const values = read();
+    if (!values.baseUrl) return setStatus('Falta la URL base', 'err');
+    if (!values.model) return setStatus('Falta el modelo', 'err');
+    await chrome.storage.local.set(values);
+    setStatus('Guardado ✓', 'ok');
+    setTimeout(() => setStatus(''), 1800);
+  });
+
+  $('test').addEventListener('click', async () => {
+    const btn = $('test');
+    btn.disabled = true;
+    setStatus('Probando…');
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'test-connection', settings: read() });
+      if (res?.ok) setStatus(`Conexión OK · ${res.model} respondió "${res.sample}"`, 'ok');
+      else setStatus(res?.error || 'Falló la conexión', 'err');
+    } catch (err) {
+      setStatus(err?.message || 'Falló la conexión', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+});

@@ -1,0 +1,415 @@
+// Test E2E real: lanza Chromium con la extensión cargada (--load-extension),
+// apunta a un mock de API compatible con OpenAI y comprueba el flujo completo:
+// selección → burbuja → reescritura con streaming → panel → reemplazo en la página.
+
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const EXT_DIR = path.resolve(here, '../..');
+const MOCK_PORT = Number(process.env.MOCK_PORT || 8899);
+const CDP_PORT = Number(process.env.CDP_PORT || 9333);
+const ARTIFACTS = path.join(EXT_DIR, 'dist');
+
+// Chrome deriva el ID de una extensión sin empaquetar de su ruta absoluta:
+// sha256(ruta) → 32 primeros hex → cada dígito 0-f mapeado a a-p.
+// (Necesario porque Chrome trae sus propias extensiones component con background.js.)
+const EXT_ID = createHash('sha256')
+  .update(EXT_DIR)
+  .digest('hex')
+  .slice(0, 32)
+  .split('')
+  .map((c) => String.fromCharCode(97 + parseInt(c, 16)))
+  .join('');
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ' — ' + detail : ''}`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(label, fn, { timeout = 20000, interval = 120 } = {}) {
+  const start = Date.now();
+  let last;
+  while (Date.now() - start < timeout) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (err) {
+      last = err.message;
+    }
+    await sleep(interval);
+  }
+  throw new Error(`timeout esperando ${label} (último: ${JSON.stringify(last)})`);
+}
+
+function findChrome() {
+  if (process.env.CHROME && existsSync(process.env.CHROME)) return process.env.CHROME;
+  const base = '/root/.hermes/tools';
+  if (!existsSync(base)) throw new Error('No encuentro Chromium (set CHROME=<ruta>)');
+  const candidates = readdirSync(base)
+    .filter((d) => d.startsWith('chromium-'))
+    .map((d) => ({ d, n: Number(d.split('-')[1]) || 0 }))
+    .sort((a, b) => b.n - a.n)
+    .map(({ d }) => path.join(base, d, 'chrome-linux64/chrome'))
+    .filter(existsSync);
+  if (!candidates.length) throw new Error('No encuentro binario de Chromium (set CHROME=<ruta>)');
+  return candidates[0];
+}
+
+class CDP {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    this.log = [];
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+      } else if (msg.method) {
+        this.log.push(msg.method + ' ' + JSON.stringify(msg.params).slice(0, 300));
+      }
+    });
+  }
+
+  static async connect(wsUrl) {
+    const ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', () => reject(new Error('fallo el WebSocket CDP')), { once: true });
+    });
+    return new CDP(ws);
+  }
+
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+
+  async evaluate(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error('eval: ' + (res.exceptionDetails.exception?.description || res.exceptionDetails.text));
+    }
+    return res.result.value;
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {}
+  }
+}
+
+// Helpers que se evalúan dentro de la página
+const SR = `document.getElementById('parafrasea-root').shadowRoot`;
+const CLICK_MODE = (mode) => `${SR}.querySelector('button[data-mode="${mode}"]').click()`;
+const PANEL_TEXT = `(${SR}.querySelector('.pf-body')?.textContent || '')`;
+const DONE = `${SR}.querySelector('.pf-caret') === null && ${PANEL_TEXT}.trim().length > 0`;
+const CLICK_BTN = (label) =>
+  `[...${SR}.querySelectorAll('.pf-btn')].find(b => b.textContent.trim() === '${label}').click()`;
+
+async function main() {
+  mkdirSync(ARTIFACTS, { recursive: true });
+
+  // 1. Mock de la API
+  const mock = spawn('python3', [path.join(here, '..', 'mock_llm.py'), String(MOCK_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  mock.stderr.on('data', (d) => process.stderr.write('[mock] ' + d));
+
+  // 2. Chromium con la extensión
+  const chrome = findChrome();
+  const userDataDir = mkdtempSync(path.join(tmpdir(), 'parafrasea-e2e-'));
+  const proc = spawn(
+    chrome,
+    [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu',
+      '--disable-dev-shm-usage',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-features=Translate,MediaRouter',
+      `--remote-debugging-port=${CDP_PORT}`,
+      `--user-data-dir=${userDataDir}`,
+      `--disable-extensions-except=${EXT_DIR}`,
+      `--load-extension=${EXT_DIR}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  proc.stderr.on('data', (d) => {
+    const t = d.toString();
+    if (/ERROR|FATAL|extension/i.test(t)) process.stderr.write('[chrome] ' + t);
+  });
+
+  let page;
+  try {
+    await waitFor('CDP /json/version', async () => {
+      const r = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
+      return r.ok;
+    }, { timeout: 30000 });
+    check('Chromium arranca con CDP', true);
+
+    await waitFor('mock LLM', async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)).ok, { timeout: 15000 });
+    check('Mock de API compatible OpenAI responde', true);
+
+    // 3. Service worker de la extensión (filtrado por su ID real)
+    const sw = await waitFor('service worker de la extensión', async () => {
+      const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
+      return list.find(
+        (t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${EXT_ID}/`),
+      );
+    }, { timeout: 30000 });
+    check('La extensión carga (service worker registrado)', true, `id=${EXT_ID.slice(0, 8)}…`);
+
+    const swConn = await CDP.connect(sw.webSocketDebuggerUrl);
+    await swConn.send('Runtime.enable');
+
+    // El contexto del service worker tarda unos ms en tener los bindings de chrome.*:
+    // reintentamos hasta que la evaluación funcione.
+    const evalSW = async (expression) =>
+      waitFor(`SW eval: ${expression.slice(0, 30)}`, async () => {
+        try {
+          return await swConn.evaluate(expression);
+        } catch (err) {
+          if (/chrome is not defined|Cannot read properties of undefined/.test(err.message)) return null;
+          throw err;
+        }
+      }, { timeout: 15000, interval: 150 });
+    const settings = {
+      baseUrl: `http://127.0.0.1:${MOCK_PORT}/v1`,
+      apiKey: '',
+      model: 'mock-model',
+      temperature: 0.7,
+      language: 'auto',
+      tone: '',
+      extraInstructions: '',
+    };
+    await evalSW(`chrome.storage.local.set(${JSON.stringify(settings)}).then(() => 'ok')`);
+    const stored = await evalSW(`chrome.storage.local.get('baseUrl').then(s => s.baseUrl)`);
+    check('Configuración guardada en chrome.storage.local', stored === settings.baseUrl, stored);
+
+    // 4. Página de prueba
+    const newTarget = await (
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`http://127.0.0.1:${MOCK_PORT}/test`)}`, {
+        method: 'PUT',
+      })
+    ).json();
+    page = await CDP.connect(newTarget.webSocketDebuggerUrl);
+    await page.send('Page.enable');
+    await page.send('Runtime.enable');
+
+    await waitFor('contenido de la página y content script', async () => {
+      return page.evaluate(`document.readyState === 'complete' &&
+        !!document.getElementById('parafrasea-root')?.shadowRoot &&
+        !!document.getElementById('target')`);
+    }, { timeout: 20000 });
+    check('Content script inyectado en la página', true);
+
+    // ---------- Caso 1: parágrafo → parafrasear → panel con streaming ----------
+    const selected = await page.evaluate(`(() => {
+      const p = document.getElementById('target');
+      const r = document.createRange();
+      r.selectNodeContents(p);
+      const s = window.getSelection();
+      s.removeAllRanges(); s.addRange(r);
+      p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      return s.toString().trim();
+    })()`);
+    check('Texto seleccionado programáticamente', selected.startsWith('La inteligencia artificial'), selected.slice(0, 40) + '…');
+
+    const bubbleVisible = await waitFor('burbuja visible', async () =>
+      page.evaluate(`(() => {
+        const b = ${SR}.querySelector('.pf-bubble');
+        return !!b && getComputedStyle(b).display !== 'none';
+      })()`),
+    );
+    check('Burbuja flotante aparece al seleccionar', Boolean(bubbleVisible));
+
+    const modeCount = await page.evaluate(`${SR}.querySelectorAll('.pf-bubble button[data-mode]').length`);
+    check('La burbuja ofrece los 7 modos', modeCount === 7, `${modeCount} botones`);
+
+    await page.evaluate(CLICK_MODE('paraphrase'));
+    const text1 = await waitFor('resultado del panel', async () => {
+      const t = await page.evaluate(PANEL_TEXT);
+      const done = await page.evaluate(`(${SR}.querySelector('.pf-caret') === null)`);
+      return t.trim() && done ? t.trim() : null;
+    }, { timeout: 20000 });
+
+    const expected1 = 'PARA: La inteligencia artificial está transformando la manera en que las empresas toman decisiones.';
+    check('El texto viaja al proveedor y vuelve al panel', text1 === expected1, text1.slice(0, 60) + '…');
+    check('Streaming completo (sin caret residual)', !(await page.evaluate(`!!${SR}.querySelector('.pf-caret')`)));
+
+    // screenshot del panel funcionando
+    try {
+      const shot = await page.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(ARTIFACTS, 'e2e-panel.png'), Buffer.from(shot.data, 'base64'));
+      check('Screenshot del panel guardado', true, 'dist/e2e-panel.png');
+    } catch (err) {
+      check('Screenshot del panel guardado', false, err.message);
+    }
+
+    // ---------- Caso 2: textarea → resumir → reemplazar ----------
+    await page.evaluate(`(() => {
+      const ta = document.getElementById('ta');
+      ta.focus();
+      ta.setSelectionRange(0, ta.value.length);
+      ta.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    })()`);
+    await waitFor('burbuja en textarea', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-bubble')).display !== 'none'`),
+    );
+    await page.evaluate(CLICK_MODE('summarize'));
+    const text2 = await waitFor('resultado en textarea', async () => {
+      const t = await page.evaluate(PANEL_TEXT);
+      const done = await page.evaluate(`${SR}.querySelector('.pf-caret') === null`);
+      return t.trim() && done ? t.trim() : null;
+    });
+    check('Modo resumir devuelve resultado en un textarea', text2.startsWith('PARA: Este texto vive'), text2.slice(0, 50) + '…');
+
+    await page.evaluate(CLICK_BTN('Reemplazar'));
+    const taValue = await page.evaluate(`document.getElementById('ta').value`);
+    check('“Reemplazar” sustituye el texto del textarea', taValue.trim() === text2.trim(), taValue.slice(0, 50) + '…');
+
+    // ---------- Caso 3: contenteditable → reemplazar ----------
+    await page.evaluate(`(() => {
+      const ce = document.getElementById('ce');
+      ce.focus();
+      const r = document.createRange();
+      r.selectNodeContents(ce);
+      const s = window.getSelection();
+      s.removeAllRanges(); s.addRange(r);
+      ce.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    })()`);
+    await waitFor('burbuja en contenteditable', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-bubble')).display !== 'none'`),
+    );
+    await page.evaluate(CLICK_MODE('formal'));
+    const text3 = await waitFor('resultado en contenteditable', async () => {
+      const t = await page.evaluate(PANEL_TEXT);
+      const done = await page.evaluate(`${SR}.querySelector('.pf-caret') === null`);
+      return t.trim() && done ? t.trim() : null;
+    });
+    await page.evaluate(CLICK_BTN('Reemplazar'));
+    const ceText = await page.evaluate(`document.getElementById('ce').textContent`);
+    check('“Reemplazar” funciona en un contenteditable', ceText.trim() === text3.trim(), ceText.trim().slice(0, 50) + '…');
+
+    // ---------- Caso 4: error del proveedor ----------
+    await evalSW(
+      `chrome.storage.local.set({ baseUrl: 'http://127.0.0.1:${MOCK_PORT}/fail/v1' }).then(() => 'ok')`,
+    );
+    await page.evaluate(`(() => {
+      const p = document.getElementById('target');
+      const r = document.createRange();
+      r.selectNodeContents(p);
+      const s = window.getSelection();
+      s.removeAllRanges(); s.addRange(r);
+      p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    })()`);
+    await waitFor('burbuja (caso error)', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-bubble')).display !== 'none'`),
+    );
+    await page.evaluate(CLICK_MODE('paraphrase'));
+    const errText = await waitFor('mensaje de error', async () => {
+      const t = await page.evaluate(`${SR}.querySelector('.pf-err')?.textContent || ''`);
+      return t.trim() || null;
+    });
+    check('Los errores del proveedor se muestran en el panel', /HTTP 401|inválida/i.test(errText), errText);
+
+    // ---------- Caso 5: página de opciones (render + probar conexión) ----------
+    const optsTarget = await (
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`chrome-extension://${EXT_ID}/src/options.html`)}`, {
+        method: 'PUT',
+      })
+    ).json();
+    const opts = await CDP.connect(optsTarget.webSocketDebuggerUrl);
+    await opts.send('Runtime.enable');
+    await opts.send('Log.enable');
+    await opts.send('Page.enable');
+
+    const optsReady = await waitFor('página de opciones', async () =>
+      opts.evaluate(`document.readyState === 'complete' && !!document.getElementById('baseUrl')`),
+    );
+    check('La página de opciones carga', Boolean(optsReady));
+
+    const optsErrors = opts.log.filter((l) => /exceptionThrown|Log.entryAdded/.test(l) && /error|Error/.test(l));
+    check('Sin errores de JS en la página de opciones', optsErrors.length === 0, optsErrors.slice(0, 2).join(' | '));
+
+    const optsState = await opts.evaluate(`({
+      baseUrl: document.getElementById('baseUrl').value,
+      model: document.getElementById('model').value,
+      presets: document.querySelectorAll('#presets button').length,
+      inputs: document.querySelectorAll('input, select, textarea').length,
+    })`);
+    check('Los ajustes se leen de chrome.storage', optsState.baseUrl.length > 0 && optsState.model.length > 0,
+      `${optsState.baseUrl} · ${optsState.model}`);
+    check('Hay presets de proveedores y todos los campos', optsState.presets >= 5 && optsState.inputs >= 7,
+      `${optsState.presets} presets, ${optsState.inputs} campos`);
+
+    // El usuario escribe la config del mock y pulsa "Probar conexión"
+    await opts.evaluate(`(() => {
+      const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+      set('baseUrl', 'http://127.0.0.1:${MOCK_PORT}/v1');
+      set('model', 'mock-model');
+      set('apiKey', '');
+    })()`);
+    await opts.evaluate(`document.getElementById('test').click()`);
+    const testStatus = await waitFor('resultado de "Probar conexión"', async () => {
+      const t = await opts.evaluate(`document.getElementById('status').textContent`);
+      return t && !/Probando/.test(t) ? t : null;
+    }, { timeout: 20000 });
+    check('“Probar conexión” llega al proveedor y responde OK', /Conexión OK/.test(testStatus), testStatus);
+
+    await opts.evaluate(`document.getElementById('save').click()`);
+    const saveStatus = await waitFor('confirmación de guardado', async () => {
+      const t = await opts.evaluate(`document.getElementById('status').textContent`);
+      return /Guardado/.test(t) ? t : null;
+    });
+    check('“Guardar” persiste los ajustes', /Guardado/.test(saveStatus), saveStatus);
+
+    try {
+      const shotOpts = await opts.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(ARTIFACTS, 'e2e-options.png'), Buffer.from(shotOpts.data, 'base64'));
+      check('Screenshot de opciones guardado', true, 'dist/e2e-options.png');
+    } catch (err) {
+      check('Screenshot de opciones guardado', false, err.message);
+    }
+
+    opts.close();
+    swConn.close();
+  } finally {
+    page?.close();
+    proc.kill('SIGKILL');
+    mock.kill('SIGKILL');
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} comprobaciones OK`);
+  if (failed.length) {
+    console.log('Fallaron:');
+    for (const f of failed) console.log(` - ${f.name}${f.detail ? ': ' + f.detail : ''}`);
+    process.exitCode = 1;
+  }
+}
+
+main().catch((err) => {
+  console.error('\nE2E falló:', err.message);
+  process.exitCode = 1;
+});

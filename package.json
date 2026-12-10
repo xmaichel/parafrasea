@@ -1,0 +1,12 @@
+{
+  "name": "parafrasea",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Extensión de navegador (Chrome MV3) para parafrasear y reescribir texto en cualquier página con una API de LLM compatible con OpenAI.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "zip": "bash scripts/package.sh"
+  }
+}

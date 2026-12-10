@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Parafrasea — Ajustes</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="hero">
+        <div class="mark">P</div>
+        <div>
+          <h1>Parafrasea</h1>
+          <p class="sub">Reescribe texto en cualquier página con tu propio proveedor de LLM.</p>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>Proveedor</h2>
+        <p class="hint">
+          Cualquier API compatible con OpenAI (<code>/chat/completions</code>): OpenAI, DeepSeek, Groq,
+          OpenRouter, Together, LM Studio u Ollama en local.
+        </p>
+
+        <label class="field">
+          <span>URL base</span>
+          <input id="baseUrl" type="text" spellcheck="false" placeholder="https://api.openai.com/v1" />
+        </label>
+        <div class="presets" id="presets">
+          <button type="button" data-base="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+          <button type="button" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+          <button type="button" data-base="https://api.groq.com/openai/v1" data-model="llama-3.3-70b-versatile">Groq</button>
+          <button type="button" data-base="https://openrouter.ai/api/v1" data-model="google/gemini-2.0-flash-001">OpenRouter</button>
+          <button type="button" data-base="http://localhost:11434/v1" data-model="llama3.1">Ollama (local)</button>
+        </div>
+
+        <label class="field">
+          <span>API key</span>
+          <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…" />
+          <small>Se guarda sólo en este navegador (<code>chrome.storage.local</code>). No se envía a ningún servidor nuestro.</small>
+        </label>
+
+        <label class="field">
+          <span>Modelo</span>
+          <input id="model" type="text" spellcheck="false" placeholder="gpt-4o-mini" />
+        </label>
+
+        <div class="row">
+          <label class="field">
+            <span>Temperatura</span>
+            <input id="temperature" type="number" min="0" max="1.5" step="0.1" />
+          </label>
+          <label class="field">
+            <span>Idioma de salida</span>
+            <select id="language">
+              <option value="auto">Igual al original</option>
+              <option value="es">Español</option>
+              <option value="en">Inglés</option>
+              <option value="pt">Portugués</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Estilo</h2>
+        <label class="field">
+          <span>Tono por defecto (opcional)</span>
+          <input id="tone" type="text" placeholder="Ej: cercano y directo" />
+        </label>
+        <label class="field">
+          <span>Instrucciones extra (opcional)</span>
+          <textarea id="extraInstructions" rows="3" placeholder="Ej: usa tuteo, evita anglicismos"></textarea>
+        </label>
+      </section>
+
+      <div class="actions">
+        <button id="save" class="btn primary" type="button">Guardar</button>
+        <button id="test" class="btn" type="button">Probar conexión</button>
+        <span id="status" class="status"></span>
+      </div>
+
+      <section class="card small">
+        <h2>Cómo se usa</h2>
+        <ol>
+          <li>Selecciona texto en cualquier página → aparece la burbuja de Parafrasea.</li>
+          <li>Elige el modo (parafrasear, resumir, formal…). El resultado aparece en streaming.</li>
+          <li><strong>Copiar</strong> o <strong>Reemplazar</strong> el texto en la propia página (también en textareas y editores).</li>
+          <li>Atajo: <code>Ctrl+Shift+Y</code> sobre una selección. Menú contextual: clic derecho sobre el texto.</li>
+        </ol>
+      </section>
+    </main>
+    <script src="options.js" type="module"></script>
+  </body>
+</html>
