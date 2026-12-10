@@ -8,7 +8,7 @@ function render(settings) {
   const s = $('state');
   if (configured) {
     s.className = 'state ok';
-    s.textContent = 'Listo. Selecciona texto en cualquier página.';
+    s.textContent = 'Listo. Selecciona texto y pulsa Corregir.';
   } else {
     s.className = 'state err';
     s.textContent = 'Falta la API key. Abre Ajustes para configurarla.';

@@ -19,9 +19,9 @@ test('cada modo tiene una instrucción no vacía', () => {
   }
 });
 
-test('getMode cae en paraphrase para ids desconocidos', () => {
-  assert.equal(getMode('no-existe').id, 'paraphrase');
-  assert.equal(getMode(undefined).id, 'paraphrase');
+test('getMode cae en el modo por defecto para ids desconocidos', () => {
+  assert.equal(getMode('no-existe').id, 'grammar');
+  assert.equal(getMode(undefined).id, 'grammar');
   assert.equal(getMode('formal').id, 'formal');
 });
 
@@ -56,7 +56,7 @@ test('buildMessages devuelve system + user con el texto', () => {
   assert.equal(msgs.length, 2);
   assert.equal(msgs[0].role, 'system');
   assert.equal(msgs[1].role, 'user');
-  assert.match(msgs[0].content, /Devuelve ÚNICAMENTE el texto reescrito/);
+  assert.match(msgs[0].content, /Devuelve ÚNICAMENTE el texto final/);
   assert.match(msgs[1].content, /Texto de prueba/);
 });
 

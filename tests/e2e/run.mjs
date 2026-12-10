@@ -244,7 +244,9 @@ async function main() {
     check('Burbuja flotante aparece al seleccionar', Boolean(bubbleVisible));
 
     const modeCount = await page.evaluate(`${SR}.querySelectorAll('.pf-bubble button[data-mode]').length`);
-    check('La burbuja ofrece los 7 modos', modeCount === 7, `${modeCount} botones`);
+    check('La burbuja ofrece los 8 modos', modeCount === 8, `${modeCount} botones`);
+    const firstMode = await page.evaluate(`${SR}.querySelector('.pf-bubble button[data-mode]').dataset.mode`);
+    check('“Corregir” es el primer modo de la burbuja', firstMode === 'grammar', firstMode);
 
     await page.evaluate(CLICK_MODE('paraphrase'));
     const text1 = await waitFor('resultado del panel', async () => {
@@ -311,7 +313,87 @@ async function main() {
     const ceText = await page.evaluate(`document.getElementById('ce').textContent`);
     check('“Reemplazar” funciona en un contenteditable', ceText.trim() === text3.trim(), ceText.trim().slice(0, 50) + '…');
 
-    // ---------- Caso 4: error del proveedor ----------
+    // ---------- Caso 4: corrección ortográfica + diff de cambios ----------
+    const selectPara = (id) => `(() => {
+      const p = document.getElementById('${id}');
+      const r = document.createRange();
+      r.selectNodeContents(p);
+      const s = window.getSelection();
+      s.removeAllRanges(); s.addRange(r);
+      p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    })()`;
+
+    await page.evaluate(selectPara('typo'));
+    await waitFor('burbuja (corrección)', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-bubble')).display !== 'none'`),
+    );
+    await page.evaluate(CLICK_MODE('grammar'));
+    await waitFor('resultado de corrección', async () => {
+      const listo = await page.evaluate(
+        `${SR}.querySelector('.pf-caret') === null && ${SR}.querySelector('.pf-tab[data-view="diff"]').disabled === false`,
+      );
+      return listo || null;
+    });
+
+    const diff = await page.evaluate(`(() => {
+      const sr = ${SR};
+      const texts = (sel) => [...sr.querySelectorAll(sel)].map((n) => n.textContent.trim());
+      return {
+        del: texts('.pf-del'),
+        ins: texts('.pf-ins'),
+        count: sr.querySelector('.pf-count').textContent,
+        legend: getComputedStyle(sr.querySelector('.pf-legend')).display,
+        body: sr.querySelector('.pf-body').textContent,
+      };
+    })()`);
+    check(
+      'El diff marca la palabra mal escrita (quitado/ añadido)',
+      diff.del.includes('desiciones') && diff.ins.includes('decisiones'),
+      `del=${JSON.stringify(diff.del)} ins=${JSON.stringify(diff.ins)}`,
+    );
+    check('Contador de cambios = 1 y leyenda visible', /1 cambio/.test(diff.count) && diff.legend === 'flex', `${diff.count} · legend=${diff.legend}`);
+
+    try {
+      const shotDiff = await page.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(ARTIFACTS, 'e2e-diff.png'), Buffer.from(shotDiff.data, 'base64'));
+      check('Screenshot del diff guardado', true, 'dist/e2e-diff.png');
+    } catch (err) {
+      check('Screenshot del diff guardado', false, err.message);
+    }
+
+    await page.evaluate(`[...${SR}.querySelectorAll('.pf-tab')].find((t) => t.dataset.view === 'text').click()`);
+    const plain = (await page.evaluate(PANEL_TEXT)).trim();
+    check('La pestaña “Texto” muestra el resultado limpio', plain === 'Las decisiones se tomaron ayer.', plain);
+
+    await page.evaluate(`[...${SR}.querySelectorAll('.pf-tab')].find((t) => t.dataset.view === 'diff').click()`);
+    const backToDiff = await page.evaluate(`${SR}.querySelectorAll('.pf-ins').length > 0`);
+    check('La pestaña “Cambios” vuelve al diff', backToDiff);
+
+    await page.evaluate(CLICK_BTN('Reemplazar'));
+    const fixed = await page.evaluate(`document.getElementById('typo').textContent.trim()`);
+    check('“Reemplazar” aplica la corrección en la página', fixed === 'Las decisiones se tomaron ayer.', fixed);
+
+    // ---------- Caso 5: texto ya correcto → "sin cambios" ----------
+    await page.evaluate(selectPara('clean'));
+    await waitFor('burbuja (texto correcto)', async () =>
+      page.evaluate(`getComputedStyle(${SR}.querySelector('.pf-bubble')).display !== 'none'`),
+    );
+    await page.evaluate(CLICK_MODE('grammar'));
+    const cleanResult = await waitFor('resultado sin cambios', async () => {
+      const r = await page.evaluate(`(() => {
+        const sr = ${SR};
+        if (sr.querySelector('.pf-caret')) return null;
+        return { body: sr.querySelector('.pf-body').textContent, count: sr.querySelector('.pf-count').textContent };
+      })()`);
+      return r && r.count ? r : null;
+    }, { timeout: 20000 });
+    check(
+      'Si el texto está correcto avisa “sin errores” y no inventa cambios',
+      /sin errores/i.test(cleanResult.body) && /sin cambios/.test(cleanResult.count),
+      `${cleanResult.count} · ${cleanResult.body.slice(0, 50)}`,
+    );
+
+    // ---------- Caso 6: error del proveedor ----------
     await evalSW(
       `chrome.storage.local.set({ baseUrl: 'http://127.0.0.1:${MOCK_PORT}/fail/v1' }).then(() => 'ok')`,
     );

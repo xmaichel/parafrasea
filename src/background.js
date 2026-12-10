@@ -146,34 +146,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---- Menú contextual y atajo de teclado ----
 
-function triggerRewrite(tab) {
+function triggerRewrite(tab, mode = 'grammar') {
   if (!tab?.id) return;
-  chrome.tabs
-    .sendMessage(tab.id, { channel: 'parafrasea', type: 'run-in-page', mode: 'paraphrase' })
-    .catch(() => {});
-}
-
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'parafrasea-rewrite',
-    title: 'Parafrasear selección',
-    contexts: ['selection'],
-  });
-  chrome.contextMenus.create({
-    id: 'parafrasea-summarize',
-    title: 'Resumir selección',
-    contexts: ['selection'],
-  });
-});
-
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (!tab?.id) return;
-  const mode = info.menuItemId === 'parafrasea-summarize' ? 'summarize' : 'paraphrase';
   chrome.tabs
     .sendMessage(tab.id, { channel: 'parafrasea', type: 'run-in-page', mode })
     .catch(() => {});
+}
+
+const MENU = [
+  { id: 'parafrasea-grammar', title: 'Corregir ortografía y gramática', mode: 'grammar' },
+  { id: 'parafrasea-fluency', title: 'Mejorar redacción', mode: 'fluency' },
+  { id: 'parafrasea-paraphrase', title: 'Parafrasear', mode: 'paraphrase' },
+  { id: 'parafrasea-summarize', title: 'Resumir', mode: 'summarize' },
+];
+
+function createMenus() {
+  chrome.contextMenus.removeAll(() => {
+    for (const { id, title } of MENU) {
+      chrome.contextMenus.create({ id, title, contexts: ['selection'] });
+    }
+  });
+}
+
+chrome.runtime.onInstalled.addListener(createMenus);
+chrome.runtime.onStartup.addListener(createMenus);
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const entry = MENU.find((m) => m.id === info.menuItemId);
+  if (entry) triggerRewrite(tab, entry.mode);
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'rewrite-selection') triggerRewrite(tab);
+  if (command === 'rewrite-selection') triggerRewrite(tab, 'grammar');
 });

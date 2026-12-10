@@ -1,27 +1,29 @@
 // Construcción de prompts. Funciones puras: se importan desde el service worker
 // (browser) y desde los tests de Node sin cambios.
 
+export const DEFAULT_MODE = 'grammar';
+
 export const MODES = [
   {
-    id: 'paraphrase',
-    label: 'Parafrasear',
-    short: 'Parafrasear',
+    id: 'grammar',
+    label: 'Corregir',
+    short: 'Corregir',
     instruction:
-      'Reescribe el texto con otras palabras conservando exactamente el mismo significado. Varía la estructura de las frases, no sólo sinónimos sueltos.',
+      'Corrige la ortografía (tildes, b/v, c/s/z, h), la puntuación, la concordancia y la gramática, incluidos los errores de tipeo. Mantén el estilo, el vocabulario y el orden del original: cambia sólo lo que está mal. Si el texto no tiene errores, devuélvelo exactamente igual.',
   },
   {
     id: 'fluency',
-    label: 'Fluidez',
-    short: 'Fluidez',
+    label: 'Redacción',
+    short: 'Redacción',
     instruction:
-      'Reescribe el texto para que suene natural y fluido, corrigiendo frases torpes sin cambiar el significado.',
+      'Mejora la redacción: claridad, orden de las ideas y naturalidad, corrigiendo de paso la ortografía y la gramática. Conserva el significado y el registro.',
   },
   {
     id: 'formal',
     label: 'Formal',
     short: 'Formal',
     instruction:
-      'Reescribe el texto con un registro formal y profesional, sin coloquialismos ni contracciones.',
+      'Reescribe el texto con un registro formal y profesional, sin coloquialismos ni contracciones, corrigiendo la gramática.',
   },
   {
     id: 'simple',
@@ -52,11 +54,11 @@ export const MODES = [
       'Resume el texto en un párrafo breve que conserve las ideas principales y todas las cifras relevantes.',
   },
   {
-    id: 'grammar',
-    label: 'Gramática',
-    short: 'Gramática',
+    id: 'paraphrase',
+    label: 'Parafrasear',
+    short: 'Parafrasear',
     instruction:
-      'Corrige únicamente ortografía, gramática y puntuación. No cambies el estilo ni el vocabulario salvo que sea incorrecto.',
+      'Reescribe el texto con otras palabras conservando exactamente el mismo significado. Varía la estructura de las frases, no sólo sinónimos sueltos.',
   },
 ];
 
@@ -75,11 +77,11 @@ export function getMode(id) {
 
 export function buildSystemPrompt() {
   return [
-    'Eres un editor de texto experto. Escribes como un humano nativo, no como un modelo.',
-    'Devuelve ÚNICAMENTE el texto reescrito: sin explicaciones, sin comentarios, sin comillas envolventes,',
-    'sin markdown, sin encabezados y sin frases del tipo "Aquí tienes" o "Claro, este es el texto".',
-    'No inventes datos, nombres, cifras ni citas que no estén en el original.',
-    'Si el texto original es muy corto (menos de 5 palabras), devuelve una sola versión mejorada.',
+    'Eres un editor y corrector de textos experto. Escribes como un humano nativo, no como un modelo.',
+    'Devuelve ÚNICAMENTE el texto final: sin explicaciones, sin comentarios, sin listas de correcciones,',
+    'sin comillas envolventes, sin markdown, sin encabezados y sin frases del tipo "Aquí tienes" o "El texto corregido es".',
+    'No inventes datos, nombres, cifras ni citas que no estén en el original. No cambies el significado.',
+    'Si el texto ya está correcto, devuélvelo tal cual.',
   ].join(' ');
 }
 

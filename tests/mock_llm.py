@@ -26,6 +26,8 @@ p{background:#f8fafc;padding:12px;border-radius:8px}</style></head>
 <div id="ce" contenteditable="true" style="border:1px solid #ccc;padding:12px;border-radius:8px">
 Los editores de contenido también se pueden reescribir.
 </div>
+<p id="typo">Las desiciones se tomaron ayer.</p>
+<p id="clean">Esta frase ya está correcta.</p>
 <script>
   window.__selectionInfo = null;
 </script>
@@ -36,6 +38,16 @@ Los editores de contenido también se pueden reescribir.
 def extract_source(user_content: str) -> str:
     m = re.search(r"<<<\n(.*?)\n>>>", user_content, re.S)
     return m.group(1) if m else user_content
+
+
+# Correcciones deterministas: sólo se aplican en el modo "Corregir".
+FIXES = [("desiciones", "decisiones"), ("haiga", "haya"), ("haber si", "a ver si")]
+
+
+def apply_fixes(text: str) -> str:
+    for bad, good in FIXES:
+        text = text.replace(bad, good)
+    return text
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,7 +91,13 @@ class Handler(BaseHTTPRequestHandler):
         for msg in payload.get("messages", []):
             if msg.get("role") == "user":
                 user_content = msg.get("content", "")
-        reply = "PARA: " + extract_source(user_content).strip()
+        source = extract_source(user_content).strip()
+        # El modo "Corregir" devuelve el texto corregido sin prefijo, para poder
+        # verificar el diff palabra a palabra; los demás modos agregan "PARA: ".
+        if "Corrige la ortografía" in user_content:
+            reply = apply_fixes(source)
+        else:
+            reply = "PARA: " + source
         STATS["hits"] += 1
         STATS["last_user"] = user_content[-400:]
         STATS["last_stream"] = bool(payload.get("stream"))

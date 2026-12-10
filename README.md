@@ -1,17 +1,20 @@
 # Parafrasea
 
-Extensión de navegador (Chrome/Edge, Manifest V3) que **parafrasea, resume y cambia el tono** del texto seleccionado en cualquier página web, usando **tu propia API de LLM**. Alternativa auto-hospedada a QuillBot: sin cuenta, sin suscripción y sin que tu texto pase por servidores nuestros.
+Extensión de navegador (Chrome/Edge, Manifest V3) para **corregir ortografía, gramática y redacción** del texto que selecciones en cualquier página web, usando **tu propia API de LLM**. Alternativa auto-hospedada a QuillBot/Grammarly: sin cuenta, sin suscripción y sin que tu texto pase por servidores de terceros (sólo por el proveedor que tú configures).
 
 ```
-Selecciona texto → burbuja con modos → resultado en streaming → Copiar / Reemplazar
+Selecciona texto → Corregir → ves qué se quitó y qué se añadió → Reemplazar en la página
 ```
 
 ## Qué hace
 
-- **8 modos**: parafrasear, fluidez, formal, simple, acortar, alargar, resumir, gramática.
-- **Resultado en streaming** dentro de un panel flotante sobre la página (Shadow DOM: no rompe el CSS del sitio ni el sitio rompe la UI).
-- **Reemplazar** el texto en la propia página: párrafos, `textarea`, `input` y editores `contenteditable` (Gmail, Notion, WordPress…).
-- **Atajo** `Ctrl+Shift+Y` y **menú contextual** (clic derecho → *Parafrasear selección* / *Resumir selección*).
+- **Corregir** (modo por defecto): ortografía, tildes, b/v, c/s/z, concordancia, tiempos verbales, puntuación y errores de tipeo. Mantiene el estilo; si el texto ya está bien, lo dice y no inventa cambios.
+- **Redacción**: mejora claridad, orden de ideas y naturalidad, corrigiendo de paso la gramática.
+- Además: Formal, Simple, Acortar, Alargar, Resumir, Parafrasear.
+- **Diff de cambios en el panel**: cada corrección se muestra en rojo (lo que se quita) y verde (lo que se añade), con contador (`3 cambios`) y leyenda. Pestaña **Texto** para el resultado limpio.
+- **Reemplazar** en la propia página: párrafos, `textarea`, `input` y editores `contenteditable` (Gmail, Notion, WordPress…), con el undo nativo del navegador.
+- Resultado **en streaming** dentro de un panel flotante en Shadow DOM (no rompe el CSS del sitio).
+- **Atajo** `Ctrl+Shift+Y` y **menú contextual** (clic derecho → corregir / redacción / parafrasear / resumir).
 - **Cualquier proveedor compatible con OpenAI**: OpenAI, DeepSeek, Groq, OpenRouter, Together, LM Studio, Ollama local…
 - La **API key vive sólo en `chrome.storage.local`** y la usa el service worker. El content script nunca la ve; no hay telemetría.
 
@@ -29,12 +32,13 @@ Selecciona texto → burbuja con modos → resultado en streaming → Copiar / R
 
 ```
 parafrasea/
-├── manifest.json              # MV3: permisos, content script, SW module
+├── manifest.json              # MV3: permisos, content scripts, SW module
 ├── src/
 │   ├── background.js          # service worker: lee ajustes, llama al LLM, hace streaming
 │   ├── lib/
 │   │   ├── prompts.js         # modos + construcción de prompts (puro, testeable)
-│   │   └── api.js             # URL/headers/body, parser SSE incremental, errores
+│   │   ├── api.js             # URL/headers/body, parser SSE incremental, errores
+│   │   └── diff.js            # diff por palabra (LCS) para mostrar los cambios
 │   ├── content.js             # burbuja + panel (Shadow DOM) + reemplazo en la página
 │   ├── storage.js             # DEFAULTS (fuente única de configuración)
 │   ├── options.html/.css/.js  # ajustes + "Probar conexión"
@@ -42,7 +46,8 @@ parafrasea/
 ├── icons/                     # generados con scripts/make_icons.py
 ├── scripts/
 │   ├── make_icons.py          # PNG 16/32/48/128
-│   └── package.sh             # zip para cargar/subir
+│   ├── make_zip.py            # empaquetado sin binario `zip`
+│   └── package.sh             # zip verificado para cargar/subir
 └── tests/
     ├── mock_llm.py            # API falsa compatible OpenAI (SSE chunked) + página de prueba
     ├── *.test.mjs             # tests unitarios (node --test)
@@ -52,25 +57,27 @@ parafrasea/
 ## Tests
 
 ```bash
-npm test          # 19 tests unitarios (prompts, parser SSE, errores) — sin navegador
-npm run test:e2e  # 22 comprobaciones E2E en Chromium real con la extensión cargada
+npm test          # 28 tests unitarios (prompts, parser SSE, errores, diff) — sin navegador
+npm run test:e2e  # 30 comprobaciones E2E en Chromium real con la extensión cargada
 ```
 
-El E2E (`tests/e2e/run.mjs`) es la prueba que importa: arranca Chromium con `--load-extension`, sirve el mock en `127.0.0.1:8899`, y verifica de verdad:
+El E2E (`tests/e2e/run.mjs`) es la prueba que importa: arranca Chromium con `--load-extension`, sirve el mock en `127.0.0.1:8899` y verifica de verdad:
 
 1. la extensión carga y su service worker se registra;
-2. la burbuja aparece al seleccionar y ofrece los 7 modos;
+2. la burbuja aparece al seleccionar, con 8 modos y **Corregir** primero;
 3. el texto viaja al proveedor y vuelve al panel con streaming completo;
 4. *Reemplazar* sustituye texto en `textarea` y en `contenteditable`;
-5. los errores del proveedor (401/429/404) se muestran en el panel;
-6. la página de opciones carga sin errores de JS, *Probar conexión* responde OK y *Guardar* persiste.
+5. **corrección**: el diff marca `desiciones → decisiones`, cuenta 1 cambio y la pestaña “Texto” muestra el resultado limpio;
+6. **texto ya correcto** → “sin errores detectados”, sin cambios inventados;
+7. los errores del proveedor (401/429/404) se muestran en el panel;
+8. la página de opciones carga sin errores de JS, *Probar conexión* responde OK y *Guardar* persiste.
 
 Requiere Chromium/Chrome (busca en `/root/.hermes/tools/chromium-*/`, o `CHROME=/ruta/chrome`) y `python3`.
 
 ## Empaquetar
 
 ```bash
-npm run zip     # → dist/parafrasea-0.1.0.zip
+npm run zip     # → dist/parafrasea-0.2.0.zip (verifica el manifest dentro del zip)
 ```
 
 ## Seguridad y privacidad
@@ -80,11 +87,11 @@ npm run zip     # → dist/parafrasea-0.1.0.zip
 - La API key nunca se envía al content script ni a la página.
 - Los textos se envían sólo al endpoint que configures.
 
-## Límites conocidos (v0.1)
+## Límites conocidos (v0.2)
 
 - Sólo `http/https`; no funciona en `chrome://`, PDFs del visor interno ni dentro de iframes (`all_frames: false`).
-- Una sola versión de salida (QuillBot muestra 2-3). Pendiente: variantes + historial.
-- Sin sinónimos por palabra (clic en palabra) — pendiente v0.2.
+- La corrección es **bajo demanda** (selección + clic), no subrayado en vivo mientras escribes como Grammarly.
+- Una sola versión de salida (QuillBot ofrece 2-3).
 - Firefox requiere `browser_specific_settings` y cambiar `chrome.*` por `browser.*` (pendiente).
 
 ## Nota legal

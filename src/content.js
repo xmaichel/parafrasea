@@ -7,26 +7,29 @@
 
   const CHANNEL = 'parafrasea';
   const TOOLBAR_MODES = [
-    { id: 'paraphrase', label: 'Parafrasear' },
-    { id: 'summarize', label: 'Resumir' },
+    { id: 'grammar', label: 'Corregir' },
+    { id: 'fluency', label: 'Redacción' },
     { id: 'formal', label: 'Formal' },
     { id: 'simple', label: 'Simple' },
     { id: 'shorten', label: 'Acortar' },
     { id: 'expand', label: 'Alargar' },
-    { id: 'grammar', label: 'Gramática' },
+    { id: 'summarize', label: 'Resumir' },
+    { id: 'paraphrase', label: 'Parafrasear' },
   ];
 
   const MODE_LABEL = Object.fromEntries(TOOLBAR_MODES.map((m) => [m.id, m.label]));
 
   const state = {
     text: '',
-    mode: 'paraphrase',
+    mode: 'grammar',
     range: null,
     target: null,
     inputStart: 0,
     inputEnd: 0,
     requestId: null,
     output: '',
+    ops: null,
+    view: 'diff', // 'diff' = ver qué cambió, 'text' = ver el resultado limpio
     busy: false,
   };
 
@@ -103,6 +106,24 @@
       color: #6b7280; font-size: 16px; line-height: 1;
     }
     .pf-x:hover { background: #f1f5f9; color: #111827; }
+
+    .pf-tabs { display: flex; gap: 2px; background: #f1f5f9; border-radius: 7px; padding: 2px; }
+    .pf-tab {
+      all: unset; cursor: pointer;
+      font: inherit; font-size: 11px; font-weight: 600;
+      padding: 3px 8px; border-radius: 5px;
+      color: #64748b;
+    }
+    .pf-tab[aria-selected="true"] { background: #fff; color: #4338ca; box-shadow: 0 1px 2px rgba(15,23,42,.10); }
+    .pf-tab:disabled { opacity: .4; cursor: default; }
+
+    .pf-ins { background: #dcfce7; color: #14532d; border-radius: 3px; padding: 0 1px; }
+    .pf-del { background: #fee2e2; color: #991b1b; text-decoration: line-through; border-radius: 3px; padding: 0 1px; }
+    .pf-nochange { color: #15803d; font-style: normal; font-size: 13px; margin-bottom: 6px; }
+    .pf-legend { display: flex; gap: 10px; font-size: 10.5px; color: #94a3b8; padding: 0 12px 6px; }
+    .pf-legend span::before { content: "■"; margin-right: 3px; }
+    .pf-legend .l-del::before { color: #fca5a5; }
+    .pf-legend .l-ins::before { color: #86efac; }
 
     .pf-body {
       padding: 12px;
@@ -227,14 +248,37 @@
 
     const head = h('div', 'pf-head');
     const dot = h('div', 'pf-dot');
-    const title = h('div', 'pf-title', 'Parafrasear');
+    const title = h('div', 'pf-title', 'Corregir');
+    const tabs = h('div', 'pf-tabs');
+    const tabDiff = h('button', 'pf-tab', 'Cambios');
+    tabDiff.type = 'button';
+    tabDiff.dataset.view = 'diff';
+    const tabText = h('button', 'pf-tab', 'Texto');
+    tabText.type = 'button';
+    tabText.dataset.view = 'text';
+    for (const tab of [tabDiff, tabText]) {
+      tab.addEventListener('click', () => {
+        state.view = tab.dataset.view;
+        syncTabs();
+        renderResult();
+      });
+    }
+    tabs.append(tabDiff, tabText);
+    tabDiff.disabled = true;
+    tabText.disabled = true;
+
     const x = h('button', 'pf-x', '×');
     x.type = 'button';
     x.title = 'Cerrar (Esc)';
     x.addEventListener('click', closePanel);
-    head.append(dot, title, x);
+    head.append(dot, title, tabs, x);
 
     const body = h('div', 'pf-body is-empty', 'Escribiendo…');
+    const legend = h('div', 'pf-legend');
+    const lDel = h('span', 'l-del', 'quitado');
+    const lIns = h('span', 'l-ins', 'añadido');
+    legend.append(lDel, lIns);
+    legend.style.display = 'none';
     const foot = h('div', 'pf-foot');
     const copy = h('button', 'pf-btn', 'Copiar');
     copy.type = 'button';
@@ -270,12 +314,16 @@
 
     again.addEventListener('click', () => startRewrite(state.mode));
 
-    panel.append(head, body, foot);
+    panel.append(head, body, legend, foot);
     root.appendChild(panel);
 
     nodes.panel = panel;
     nodes.title = title;
     nodes.body = body;
+    nodes.tabs = tabs;
+    nodes.tabDiff = tabDiff;
+    nodes.tabText = tabText;
+    nodes.legend = legend;
     nodes.copy = copy;
     nodes.replace = replace;
     nodes.again = again;
@@ -308,22 +356,71 @@
     nodes.body.textContent = '';
   }
 
-  function setOutput(text, streaming) {
+  function syncTabs() {
+    for (const tab of nodes.tabs.querySelectorAll('.pf-tab')) {
+      const active = tab.dataset.view === state.view && !tab.disabled;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  }
+
+  // Mientras llega el streaming sólo se puede pintar texto plano.
+  function renderStreaming() {
     const body = nodes.body;
     body.textContent = '';
-    if (text) {
-      body.appendChild(document.createTextNode(text));
-    } else if (streaming) {
-      const ph = document.createElement('span');
-      ph.textContent = 'Escribiendo';
-      body.appendChild(ph);
+    body.classList.toggle('is-empty', !state.output);
+    body.appendChild(document.createTextNode(state.output || 'Escribiendo'));
+    body.appendChild(h('span', 'pf-caret'));
+    nodes.count.textContent = '';
+    if (nodes.legend) nodes.legend.style.display = 'none';
+  }
+
+  function computeOps() {
+    const api = window.__pfDiff;
+    state.ops = api ? api.diffWords(state.text, state.output) : null;
+    // Sin diferencias → arreglo vacío (el panel muestra "sin cambios").
+    if (Array.isArray(state.ops) && state.ops.every((op) => op.type === 'eq')) state.ops = [];
+    return state.ops;
+  }
+
+  // Pinta el resultado según la vista activa: "cambios" (diff) o "texto" limpio.
+  function renderResult() {
+    const body = nodes.body;
+    body.textContent = '';
+    body.classList.remove('is-empty');
+
+    const hasOps = Array.isArray(state.ops);
+    if (nodes.tabDiff) {
+      nodes.tabDiff.disabled = !hasOps;
+      nodes.tabText.disabled = !state.output;
+      syncTabs();
     }
-    if (streaming) {
-      const caret = h('span', 'pf-caret');
-      body.appendChild(caret);
+
+    if (!state.output) {
+      if (nodes.legend) nodes.legend.style.display = 'none';
+      nodes.count.textContent = '';
+      return;
     }
-    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-    nodes.count.textContent = text ? `${words} palabras` : '';
+
+    if (state.view === 'diff' && hasOps) {
+      const changes = window.__pfDiff.countChanges(state.ops);
+      if (nodes.legend) nodes.legend.style.display = changes ? 'flex' : 'none';
+      if (!changes) {
+        body.appendChild(h('div', 'pf-nochange', '✓ Sin errores detectados: el texto ya está correcto.'));
+      }
+      for (const op of state.ops) {
+        if (op.type === 'eq') body.appendChild(document.createTextNode(op.value));
+        else body.appendChild(h('span', op.type === 'ins' ? 'pf-ins' : 'pf-del', op.value));
+      }
+      nodes.count.textContent = changes
+        ? `${changes} ${changes === 1 ? 'cambio' : 'cambios'}`
+        : 'sin cambios';
+      return;
+    }
+
+    if (nodes.legend) nodes.legend.style.display = 'none';
+    body.appendChild(document.createTextNode(state.output));
+    const words = state.output.trim() ? state.output.trim().split(/\s+/).length : 0;
+    nodes.count.textContent = `${words} palabras`;
   }
 
   function showError(msg) {
@@ -332,6 +429,13 @@
     const p = h('div', 'pf-err', msg);
     body.appendChild(p);
     state.output = '';
+    state.ops = null;
+    if (nodes.legend) nodes.legend.style.display = 'none';
+    if (nodes.tabDiff) {
+      nodes.tabDiff.disabled = true;
+      nodes.tabText.disabled = true;
+      syncTabs();
+    }
     nodes.copy.disabled = true;
     nodes.replace.disabled = true;
     nodes.again.disabled = false;
@@ -353,12 +457,18 @@
 
     ensureUI();
     const panel = panelNode();
-    nodes.title.textContent = MODE_LABEL[mode] || 'Parafrasear';
+    nodes.title.textContent = MODE_LABEL[mode] || 'Corregir';
     nodes.body.classList.remove('is-empty');
+    state.ops = null;
+    if (nodes.tabDiff) {
+      nodes.tabDiff.disabled = true;
+      nodes.tabText.disabled = true;
+      syncTabs();
+    }
     nodes.copy.disabled = true;
     nodes.replace.disabled = true;
     nodes.again.disabled = true;
-    setOutput('', true);
+    renderStreaming();
 
     const rect = state.range ? state.range.getBoundingClientRect() : { left: 40, top: 80, bottom: 100, width: 0 };
     positionPanel(rect);
@@ -497,11 +607,12 @@
 
     if (msg.type === 'delta') {
       state.output += msg.delta;
-      setOutput(state.output, true);
+      renderStreaming();
       nodes.body.scrollTop = nodes.body.scrollHeight;
     } else if (msg.type === 'done') {
       state.output = msg.text || state.output;
-      setOutput(state.output, false);
+      computeOps();
+      renderResult();
       finishRewrite();
       sendResponse?.({ ok: true });
     } else if (msg.type === 'error') {
