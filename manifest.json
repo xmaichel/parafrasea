@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Parafrasea — corrige y reescribe",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Corrige ortografía, gramática y redacción del texto que selecciones en cualquier web, con tu propia API de LLM.",
   "minimum_chrome_version": "116",
   "permissions": [
