@@ -28,6 +28,28 @@ Selecciona texto → Corregir → ves qué se quitó y qué se añadió → Reem
 
 > Para Ollama/LM Studio en local no hace falta key: la extensión omite `Authorization` cuando el host es loopback.
 
+## Instalar desde Git (recomendado)
+
+```bash
+git clone https://github.com/xmaichel/parafrasea.git
+```
+
+`brave://extensions` (o `chrome://extensions`) → **Modo de desarrollador** → **Cargar descomprimida** → la carpeta clonada.
+
+Actualizar: `git pull` y pulsar ↻ en la tarjeta de la extensión.
+
+## Publicar una versión
+
+```bash
+npm run release          # 0.2.1 → patch
+npm run release minor    # 0.3.0
+npm run release major    # 1.0.0
+```
+
+El script sube la versión en `manifest.json` + `package.json`, corre los tests, commitea, taguea y empuja. El tag dispara `.github/workflows/release.yml`, que empaqueta y publica **`parafrasea-<versión>.zip` en Releases** — ese zip es el que se descarga e instala, sin compilar nada.
+
+Cada push a `main` corre CI (tests unitarios + E2E real en Chrome for Testing); si el E2E no pasa, no se publica nada.
+
 ## Brave (navegador principal)
 
 Brave es Chromium: la extensión funciona sin cambios. Verificado con **Brave 159.1.101.63** corriendo el E2E completo (33/33) contra su binario:
@@ -75,7 +97,7 @@ parafrasea/
 
 ```bash
 npm test          # 28 tests unitarios (prompts, parser SSE, errores, diff) — sin navegador
-npm run test:e2e  # 33 comprobaciones E2E en Chromium real con la extensión cargada
+npm run test:e2e  # 35 comprobaciones E2E en Chromium real con la extensión cargada
 ```
 
 El E2E (`tests/e2e/run.mjs`) es la prueba que importa: arranca Chromium con `--load-extension`, sirve el mock en `127.0.0.1:8899` y verifica de verdad:
