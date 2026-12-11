@@ -1,19 +1,31 @@
 {
   "manifest_version": 3,
   "name": "Parafrasea — corrige y reescribe",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Corrige ortografía, gramática y redacción del texto que selecciones en cualquier web, con tu propia API de LLM.",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "contextMenus", "activeTab"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["src/lib/diff.js", "src/content.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "src/lib/diff.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
@@ -37,7 +49,10 @@
   },
   "commands": {
     "rewrite-selection": {
-      "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
       "description": "Reescribir el texto seleccionado"
     }
   }

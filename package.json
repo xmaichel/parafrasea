@@ -1,6 +1,6 @@
 {
   "name": "parafrasea",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Extensión de navegador (Chrome/Brave MV3) para corregir ortografía, gramática y redacción con una API de LLM compatible con OpenAI.",
