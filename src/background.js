@@ -145,7 +145,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'check-update') {
-    checkForUpdate({ force: true }).then(sendResponse);
+    checkForUpdate({ force: true, deferReloadMs: 400 }).then(sendResponse);
     return true;
   }
 });
@@ -195,7 +195,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/xmaichel/parafrasea/main/manifest.json';
 const UPDATE_ALARM = 'pf-update-check';
 
-export async function checkForUpdate({ force = false } = {}) {
+export async function checkForUpdate({ force = false, deferReloadMs = 0 } = {}) {
   if (!force) {
     const { autoReload } = await chrome.storage.local.get({ autoReload: true });
     if (autoReload === false) return { skipped: 'desactivado' };
@@ -213,7 +213,9 @@ export async function checkForUpdate({ force = false } = {}) {
     if (reloadedFor === remote) return { skipped: `ya se intentó ${remote}` };
 
     await chrome.storage.local.set({ reloadedFor: remote });
-    chrome.runtime.reload();
+    // Pulsando el botón se responde antes de recargar (si no, el mensaje se corta).
+    if (deferReloadMs > 0) setTimeout(() => chrome.runtime.reload(), deferReloadMs);
+    else chrome.runtime.reload();
     return { reloading: remote };
   } catch (err) {
     return { error: err?.message || 'sin red' };
