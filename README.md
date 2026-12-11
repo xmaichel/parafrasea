@@ -28,6 +28,23 @@ Selecciona texto → Corregir → ves qué se quitó y qué se añadió → Reem
 
 > Para Ollama/LM Studio en local no hace falta key: la extensión omite `Authorization` cuando el host es loopback.
 
+## Brave (navegador principal)
+
+Brave es Chromium: la extensión funciona sin cambios. Verificado con **Brave 159.1.101.63** corriendo el E2E completo (33/33) contra su binario:
+
+```bash
+npm run test:e2e:brave   # CHROME=/usr/bin/brave-browser
+```
+
+En Brave:
+
+1. `brave://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → carpeta del proyecto.
+2. Ajustes (`brave://extensions` → Detalles → Opciones de la extensión) → proveedor + API key → *Probar conexión* → *Guardar*.
+3. Atajos: `brave://extensions/shortcuts` — si `Ctrl+Shift+Y` choca con otro atajo de Brave, se cambia ahí.
+4. Brave Shields no interfiere: el fetch al proveedor sale del service worker con `host_permissions`, no del sitio.
+
+Para instalarla en otro equipo: `npm run zip` y cargar ese contenido descomprimido, o publicar en la Chrome Web Store (Brave instala desde ahí).
+
 ## Estructura
 
 ```
