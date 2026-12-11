@@ -1,0 +1,38 @@
+name: Release
+
+# Un push de tag (v0.2.0) construye el zip y lo publica en Releases.
+# El zip de la release es lo que se descarga e instala en Brave/Chrome.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verificar que el tag coincide con manifest.json
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(node -p "require('./manifest.json').version")
+          echo "tag=$TAG manifest=$VER"
+          test "$TAG" = "$VER" || { echo "::error::El tag ($TAG) no coincide con la versión del manifest ($VER)"; exit 1; }
+
+      - name: Empaquetar
+        run: bash scripts/package.sh
+
+      - name: Publicar release con el zip
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

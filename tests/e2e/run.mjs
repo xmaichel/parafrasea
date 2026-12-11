@@ -51,16 +51,27 @@ async function waitFor(label, fn, { timeout = 20000, interval = 120 } = {}) {
 
 function findChrome() {
   if (process.env.CHROME && existsSync(process.env.CHROME)) return process.env.CHROME;
+
   const base = '/root/.hermes/tools';
-  if (!existsSync(base)) throw new Error('No encuentro Chromium (set CHROME=<ruta>)');
-  const candidates = readdirSync(base)
-    .filter((d) => d.startsWith('chromium-'))
-    .map((d) => ({ d, n: Number(d.split('-')[1]) || 0 }))
-    .sort((a, b) => b.n - a.n)
-    .map(({ d }) => path.join(base, d, 'chrome-linux64/chrome'))
-    .filter(existsSync);
-  if (!candidates.length) throw new Error('No encuentro binario de Chromium (set CHROME=<ruta>)');
-  return candidates[0];
+  if (existsSync(base)) {
+    const candidates = readdirSync(base)
+      .filter((d) => d.startsWith('chromium-'))
+      .map((d) => ({ d, n: Number(d.split('-')[1]) || 0 }))
+      .sort((a, b) => b.n - a.n)
+      .map(({ d }) => path.join(base, d, 'chrome-linux64/chrome'))
+      .filter(existsSync);
+    if (candidates.length) return candidates[0];
+  }
+
+  // CI y equipos normales: binario del sistema
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'brave-browser']) {
+    for (const dir of (process.env.PATH || '').split(':')) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+
+  throw new Error('No encuentro Chromium/Chrome/Brave (set CHROME=<ruta>)');
 }
 
 class CDP {
