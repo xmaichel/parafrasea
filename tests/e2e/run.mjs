@@ -181,11 +181,65 @@ async function main() {
     await waitFor('mock LLM', async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)).ok, { timeout: 15000 });
     check('Mock de API compatible OpenAI responde', true);
 
-    // 3. Página propia de la extensión: canal para leer/escribir chrome.storage y
-    //    hablar con las pestañas. Es más portable que depender del target del
-    //    service worker (Chrome no siempre lo lista en /json/list).
+    // 3. Descubrir la extensión realmente cargada (ID y errores de instalación)
+    //    desde chrome://extensions: el ID derivado de la ruta puede no coincidir
+    //    entre builds/navegadores, y así vemos también por qué no cargó.
+    const devTarget = await (
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent('chrome://extensions/')}`, {
+        method: 'PUT',
+      })
+    ).json();
+    const dev = await CDP.connect(devTarget.webSocketDebuggerUrl);
+    await dev.send('Runtime.enable');
+    await dev.send('Page.enable');
+
+    const installed = await waitFor('lista de extensiones cargadas', async () => {
+      try {
+        const list = await dev.evaluate(`new Promise((res) => {
+          const done = (info) => res((info || []).map((e) => ({
+            id: e.id,
+            name: e.name,
+            state: e.state,
+            path: e.path,
+            warnings: (e.installWarnings || []).length,
+            manifestErrors: (e.manifestErrors || []).length,
+          })));
+          chrome.developerPrivate.getExtensionsInfo({ includeDisabled: true }, done);
+        })`);
+        return Array.isArray(list) && list.length ? list : null;
+      } catch {
+        return null;
+      }
+    }, { timeout: 30000 });
+
+    // Fallback: los targets del navegador sí listan el service worker de la
+    // extensión (a diferencia de /json/list), aunque sin nombre ni estado.
+    const discoverByTargets = async () => {
+      const version = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json();
+      const browser = await CDP.connect(version.webSocketDebuggerUrl);
+      const { targetInfos } = await browser.send('Target.getTargets');
+      browser.close();
+      const sw = targetInfos.find(
+        (t) => t.url.startsWith('chrome-extension://') && /\/src\/background\.js$/.test(t.url),
+      );
+      return sw
+        ? { id: new URL(sw.url).host, name: 'Parafrasea', state: 'n/a', warnings: 0, manifestErrors: 0 }
+        : null;
+    };
+
+    const mine = installed.find((e) => /parafrasea/i.test(e.name)) || (await discoverByTargets());
+    if (!mine) {
+      throw new Error(
+        'la extensión no aparece en chrome://extensions. Cargadas: ' +
+          JSON.stringify(installed) +
+          ' — en Chrome estable ≥137 --load-extension no funciona: usar Chrome for Testing, Chromium o Brave (CHROME=...).',
+      );
+    }
+    check('La extensión carga', true, `id=${mine.id.slice(0, 8)}… · estado=${mine.state} · avisos=${mine.warnings}`);
+    check('Manifest sin errores', mine.manifestErrors === 0 && mine.warnings === 0, `errors=${mine.manifestErrors}`);
+
     const extTarget = await (
-      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`chrome-extension://${EXT_ID}/src/options.html`)}`, {
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`chrome-extension://${mine.id}/src/options.html`)}`, {
         method: 'PUT',
       })
     ).json();
@@ -220,7 +274,7 @@ async function main() {
           'usar Chrome for Testing, Chromium o Brave (variable CHROME).',
       );
     });
-    check('La extensión carga', extId === EXT_ID, `id=${String(extId).slice(0, 8)}…`);
+    check('La página de la extensión tiene acceso a chrome.*', extId === mine.id, `id=${String(extId).slice(0, 8)}…`);
 
     // Comprobación suave: el service worker puede estar dormido (MV3), así que
     // sólo se informa si hay contextos de background, sin hacer fallar el test.
