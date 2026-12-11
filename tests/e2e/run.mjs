@@ -204,7 +204,22 @@ async function main() {
         }
       }, { timeout: 20000, interval: 150 });
 
-    const extId = await evalExt(`chrome.runtime.id`);
+    // Si el navegador ignoró --load-extension (Chrome estable ≥137 lo quitó),
+    // la pestaña abre pero sin APIs de extensión: mejor un error explícito.
+    const extId = await waitFor('bindings de chrome.* en la página de la extensión', async () => {
+      try {
+        return await ext.evaluate(`typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id`);
+      } catch {
+        return null;
+      }
+    }, { timeout: 20000, interval: 150 }).catch(async () => {
+      const href = await ext.evaluate(`location.href`).catch(() => 'desconocida');
+      throw new Error(
+        `la extensión no cargó (la pestaña está en ${href}). ` +
+          'En Chrome estable ≥137 el flag --load-extension ya no funciona: ' +
+          'usar Chrome for Testing, Chromium o Brave (variable CHROME).',
+      );
+    });
     check('La extensión carga', extId === EXT_ID, `id=${String(extId).slice(0, 8)}…`);
 
     // Comprobación suave: el service worker puede estar dormido (MV3), así que

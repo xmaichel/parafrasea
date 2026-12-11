@@ -17,11 +17,19 @@ jobs:
         with:
           node-version: 22
 
+      # Chrome estable ya no acepta --load-extension (≥137): hace falta Chrome for Testing.
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+        with:
+          chrome-version: stable
+
       - name: Tests unitarios
         run: npm test
 
       - name: E2E en Chromium con la extensión cargada
         run: npm run test:e2e
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
 
       - name: Guardar capturas del E2E
         if: always()
