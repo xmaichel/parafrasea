@@ -181,29 +181,45 @@ async function main() {
     await waitFor('mock LLM', async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)).ok, { timeout: 15000 });
     check('Mock de API compatible OpenAI responde', true);
 
-    // 3. Service worker de la extensión (filtrado por su ID real)
-    const sw = await waitFor('service worker de la extensión', async () => {
-      const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-      return list.find(
-        (t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${EXT_ID}/`),
-      );
-    }, { timeout: 30000 });
-    check('La extensión carga (service worker registrado)', true, `id=${EXT_ID.slice(0, 8)}…`);
+    // 3. Página propia de la extensión: canal para leer/escribir chrome.storage y
+    //    hablar con las pestañas. Es más portable que depender del target del
+    //    service worker (Chrome no siempre lo lista en /json/list).
+    const extTarget = await (
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`chrome-extension://${EXT_ID}/src/options.html`)}`, {
+        method: 'PUT',
+      })
+    ).json();
+    const ext = await CDP.connect(extTarget.webSocketDebuggerUrl);
+    await ext.send('Runtime.enable');
+    await ext.send('Page.enable');
 
-    const swConn = await CDP.connect(sw.webSocketDebuggerUrl);
-    await swConn.send('Runtime.enable');
-
-    // El contexto del service worker tarda unos ms en tener los bindings de chrome.*:
-    // reintentamos hasta que la evaluación funcione.
-    const evalSW = async (expression) =>
-      waitFor(`SW eval: ${expression.slice(0, 30)}`, async () => {
+    // Los bindings de chrome.* tardan unos ms en estar disponibles: reintentamos.
+    const evalExt = async (expression) =>
+      waitFor(`ext eval: ${expression.slice(0, 30)}`, async () => {
         try {
-          return await swConn.evaluate(expression);
+          return await ext.evaluate(expression);
         } catch (err) {
           if (/chrome is not defined|Cannot read properties of undefined/.test(err.message)) return null;
           throw err;
         }
-      }, { timeout: 15000, interval: 150 });
+      }, { timeout: 20000, interval: 150 });
+
+    const extId = await evalExt(`chrome.runtime.id`);
+    check('La extensión carga', extId === EXT_ID, `id=${String(extId).slice(0, 8)}…`);
+
+    // Comprobación suave: el service worker puede estar dormido (MV3), así que
+    // sólo se informa si hay contextos de background, sin hacer fallar el test.
+    const bgContexts = await waitFor('contextos de background', async () => {
+      try {
+        return await ext.evaluate(`chrome.runtime.getContexts
+          ? chrome.runtime.getContexts({ contextTypes: ['BACKGROUND'] }).then((c) => c.length)
+          : 0`);
+      } catch {
+        return 0;
+      }
+    }, { timeout: 5000, interval: 200 }).catch(() => 0);
+    console.log(`  · contextos de background activos: ${bgContexts}`);
+
     const settings = {
       baseUrl: `http://127.0.0.1:${MOCK_PORT}/v1`,
       apiKey: '',
@@ -213,8 +229,8 @@ async function main() {
       tone: '',
       extraInstructions: '',
     };
-    await evalSW(`chrome.storage.local.set(${JSON.stringify(settings)}).then(() => 'ok')`);
-    const stored = await evalSW(`chrome.storage.local.get('baseUrl').then(s => s.baseUrl)`);
+    await evalExt(`chrome.storage.local.set(${JSON.stringify(settings)}).then(() => 'ok')`);
+    const stored = await evalExt(`chrome.storage.local.get('baseUrl').then(s => s.baseUrl)`);
     check('Configuración guardada en chrome.storage.local', stored === settings.baseUrl, stored);
 
     // 4. Página de prueba
@@ -410,7 +426,7 @@ async function main() {
       t.focus();
       window.getSelection()?.removeAllRanges();
     })()`);
-    const tabId = await evalSW(`(async () => {
+    const tabId = await evalExt(`(async () => {
       const tabs = await chrome.tabs.query({ url: 'http://127.0.0.1:${MOCK_PORT}/*' });
       await chrome.tabs.sendMessage(tabs[0].id, { channel: 'parafrasea', type: 'run-in-page', mode: 'grammar' });
       return tabs[0].id;
@@ -447,7 +463,7 @@ async function main() {
     check('Corrige el textarea entero y lo reemplaza', ta2 === 'Ayer hubo un error en la reunión.', ta2);
 
     // ---------- Caso 7: error del proveedor ----------
-    await evalSW(
+    await evalExt(
       `chrome.storage.local.set({ baseUrl: 'http://127.0.0.1:${MOCK_PORT}/fail/v1' }).then(() => 'ok')`,
     );
     await page.evaluate(`(() => {
@@ -469,15 +485,8 @@ async function main() {
     check('Los errores del proveedor se muestran en el panel', /HTTP 401|inválida/i.test(errText), errText);
 
     // ---------- Caso 5: página de opciones (render + probar conexión) ----------
-    const optsTarget = await (
-      await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`chrome-extension://${EXT_ID}/src/options.html`)}`, {
-        method: 'PUT',
-      })
-    ).json();
-    const opts = await CDP.connect(optsTarget.webSocketDebuggerUrl);
-    await opts.send('Runtime.enable');
+    const opts = ext;
     await opts.send('Log.enable');
-    await opts.send('Page.enable');
 
     const optsReady = await waitFor('página de opciones', async () =>
       opts.evaluate(`document.readyState === 'complete' && !!document.getElementById('baseUrl')`),
@@ -527,8 +536,6 @@ async function main() {
       check('Screenshot de opciones guardado', false, err.message);
     }
 
-    opts.close();
-    swConn.close();
   } finally {
     page?.close();
     proc.kill('SIGKILL');
