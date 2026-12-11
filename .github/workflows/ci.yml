@@ -17,11 +17,12 @@ jobs:
         with:
           node-version: 22
 
-      # Chrome estable ya no acepta --load-extension (≥137): hace falta Chrome for Testing.
-      - uses: browser-actions/setup-chrome@v1
-        id: chrome
-        with:
-          chrome-version: stable
+      # Chrome estable ≥137 ignora --load-extension, así que el E2E necesita
+      # Chrome for Testing (mismo binario que usa puppeteer).
+      - name: Instalar Chrome for Testing
+        run: |
+          npx --yes @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/cft" | tee "$RUNNER_TEMP/cft.log"
+          echo "CHROME=$(awk 'NR==1{print $2}' "$RUNNER_TEMP/cft.log")" >> "$GITHUB_ENV"
 
       - name: Tests unitarios
         run: npm test
@@ -29,7 +30,7 @@ jobs:
       - name: E2E en Chromium con la extensión cargada
         run: npm run test:e2e
         env:
-          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          CHROME: ${{ env.CHROME }}
 
       - name: Guardar capturas del E2E
         if: always()
