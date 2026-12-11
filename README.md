@@ -60,6 +60,30 @@ El script sube la versión en `manifest.json` + `package.json`, corre los tests,
 
 Cada push a `main` corre CI (tests unitarios + E2E real en Chrome for Testing); si el E2E no pasa, no se publica nada.
 
+## Actualización automática (sin zip ni pulsar ↻)
+
+Son dos piezas, y las dos son necesarias:
+
+1. **Traer los archivos nuevos**: `scripts/update.sh` (macOS/Linux) o `scripts/update.ps1` (Windows) hacen `git pull` si la carpeta es un repo, o descargan el zip de la última release si no lo es.
+2. **Recargar la extensión**: al abrir el navegador y cada hora, la extensión compara su versión con la publicada en GitHub y se recarga sola (`chrome.runtime.reload()`) si hay una más nueva. Se controla en *Ajustes → Actualizaciones* y hay un botón **Buscar actualización ahora**.
+
+Programar la pieza 1 (una vez):
+
+```powershell
+# Windows: cada hora
+schtasks /Create /SC HOURLY /TN "Parafrasea update" /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\ruta\parafrasea\scripts\update.ps1" /F
+```
+
+```bash
+# macOS / Linux: cada hora
+crontab -e
+0 * * * * /ruta/parafrasea/scripts/update.sh >> /tmp/parafrasea-update.log 2>&1
+```
+
+Resultado: publicas con `npm run release` y en ≤1 h tu navegador ya corre la versión nueva, sin tocar nada. Límite conocido: las pestañas ya abiertas mantienen el content script viejo hasta que las recargas (la extensión y las páginas nuevas sí quedan al día).
+
+Alternativa sin scripts: publicar en la Chrome Web Store (no listada) — las actualizaciones las gestiona el navegador, pero cuesta US$5 una vez y cada versión pasa por revisión.
+
 ## Brave (navegador principal)
 
 Brave es Chromium: la extensión funciona sin cambios. Verificado con **Brave 159.1.101.63** corriendo el E2E completo (33/33) contra su binario:

@@ -75,6 +75,19 @@
         </label>
       </section>
 
+      <section class="card">
+        <h2>Actualizaciones</h2>
+        <label class="check">
+          <input type="checkbox" id="autoReload" />
+          <span>Recargar la extensión sola cuando haya una versión nueva publicada</span>
+        </label>
+        <p class="hint">
+          Comprueba cada hora y al abrir el navegador. Los archivos los sincroniza el script
+          <code>update.ps1</code> (Windows) o <code>update.sh</code> (macOS/Linux); sin eso la recarga no trae nada nuevo.
+        </p>
+        <button id="checkUpdate" class="btn" type="button">Buscar actualización ahora</button>
+      </section>
+
       <div class="actions">
         <button id="save" class="btn primary" type="button">Guardar</button>
         <button id="test" class="btn" type="button">Probar conexión</button>

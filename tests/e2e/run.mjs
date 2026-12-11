@@ -582,6 +582,13 @@ async function main() {
     check('Hay presets de proveedores y todos los campos', optsState.presets >= 5 && optsState.inputs >= 7,
       `${optsState.presets} presets, ${optsState.inputs} campos`);
 
+    const alarms = await opts.evaluate(`chrome.alarms.getAll().then((a) => a.map((x) => x.name))`);
+    check(
+      'La comprobación de actualizaciones está programada',
+      Array.isArray(alarms) && alarms.includes('pf-update-check'),
+      JSON.stringify(alarms),
+    );
+
     // El usuario escribe la config del mock y pulsa "Probar conexión"
     await opts.evaluate(`(() => {
       const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };

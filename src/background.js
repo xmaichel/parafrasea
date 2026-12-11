@@ -3,6 +3,7 @@
 
 import { buildMessages, cleanOutput } from './lib/prompts.js';
 import { buildBody, buildHeaders, joinUrl, SSEParser, extractFull, errorFromResponse } from './lib/api.js';
+import { isNewer } from './lib/version.js';
 import { DEFAULTS } from './storage.js';
 
 const inflight = new Map(); // requestId -> AbortController
@@ -142,6 +143,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.runtime.openOptionsPage();
     return;
   }
+
+  if (msg.type === 'check-update') {
+    checkForUpdate({ force: true }).then(sendResponse);
+    return true;
+  }
 });
 
 // ---- Menú contextual y atajo de teclado ----
@@ -179,3 +185,43 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'rewrite-selection') triggerRewrite(tab, 'grammar');
 });
+
+// ---- Auto-actualización (extensiones sin empaquetar no se actualizan solas) ----
+//
+// Flujo: un script en el equipo del usuario sincroniza los archivos (git pull o
+// descarga de la release) y esta comprobación recarga la extensión desde disco
+// cuando la versión publicada es mayor que la que está corriendo.
+
+const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/xmaichel/parafrasea/main/manifest.json';
+const UPDATE_ALARM = 'pf-update-check';
+
+export async function checkForUpdate({ force = false } = {}) {
+  if (!force) {
+    const { autoReload } = await chrome.storage.local.get({ autoReload: true });
+    if (autoReload === false) return { skipped: 'desactivado' };
+  }
+
+  const own = chrome.runtime.getManifest().version;
+  try {
+    const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return { skipped: `HTTP ${res.status}` };
+    const remote = (await res.json())?.version;
+    if (!isNewer(remote, own)) return { upToDate: own, remote };
+
+    // Evita bucles si el disco todavía no tiene los archivos nuevos.
+    const { reloadedFor } = await chrome.storage.local.get({ reloadedFor: null });
+    if (reloadedFor === remote) return { skipped: `ya se intentó ${remote}` };
+
+    await chrome.storage.local.set({ reloadedFor: remote });
+    chrome.runtime.reload();
+    return { reloading: remote };
+  } catch (err) {
+    return { error: err?.message || 'sin red' };
+  }
+}
+
+chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 60 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === UPDATE_ALARM) checkForUpdate();
+});
+chrome.runtime.onStartup.addListener(() => checkForUpdate());

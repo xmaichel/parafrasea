@@ -17,6 +17,7 @@ async function load() {
     if (!input) continue;
     input.value = settings[key] ?? '';
   }
+  $('autoReload').checked = settings.autoReload !== false;
 }
 
 function read() {
@@ -26,6 +27,7 @@ function read() {
     if (!input) continue;
     out[key] = key === 'temperature' ? Number(input.value) : input.value.trim();
   }
+  out.autoReload = $('autoReload').checked;
   return out;
 }
 
@@ -47,6 +49,23 @@ document.addEventListener('DOMContentLoaded', () => {
     await chrome.storage.local.set(values);
     setStatus('Guardado ✓', 'ok');
     setTimeout(() => setStatus(''), 1800);
+  });
+
+  $('checkUpdate').addEventListener('click', async () => {
+    const btn = $('checkUpdate');
+    btn.disabled = true;
+    setStatus('Buscando…');
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'check-update' });
+      if (res?.reloading) setStatus(`Descargando versión ${res.reloading}… la extensión se recarga sola`, 'ok');
+      else if (res?.upToDate) setStatus(`Ya estás en la última (${res.upToDate})`, 'ok');
+      else if (res?.skipped) setStatus(`Sin cambios: ${res.skipped}`, 'ok');
+      else setStatus(res?.error || 'No se pudo comprobar', 'err');
+    } catch (err) {
+      setStatus(err?.message || 'No se pudo comprobar', 'err');
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $('test').addEventListener('click', async () => {

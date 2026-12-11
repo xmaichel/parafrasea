@@ -10,4 +10,5 @@ export const DEFAULTS = {
   language: 'auto',
   tone: '',
   extraInstructions: '',
+  autoReload: true,
 };
