@@ -28,6 +28,16 @@ Selecciona texto → Corregir → ves qué se quitó y qué se añadió → Reem
 
 > Para Ollama/LM Studio en local no hace falta key: la extensión omite `Authorization` cuando el host es loopback.
 
+## Proveedor por defecto: FreeLLMAPI (`auto`)
+
+De fábrica apunta al gateway propio (`https://freellmapi.ywzal8.easypanel.host/v1`) con modelo **`auto`**: el router de FreeLLMAPI elige el modelo disponible y hace failover entre proveedores gratuitos. Sólo falta pegar la **API key** (panel de FreeLLMAPI → *API key*); se guarda únicamente en `chrome.storage.local` y nunca en el repo.
+
+- `Base URL`: `https://freellmapi.ywzal8.easypanel.host/v1`
+- `Modelo`: `auto`
+- `Temperatura`: `0.3` (correcciones más literales)
+
+`auto` es un id virtual: cualquier otro nombre de modelo (`gemini-flash-lite-latest`, `gpt-4o-mini`…) también funciona si el gateway lo conoce.
+
 ## Instalar desde Git (recomendado)
 
 ```bash
@@ -98,6 +108,14 @@ parafrasea/
 ```bash
 npm test          # 28 tests unitarios (prompts, parser SSE, errores, diff) — sin navegador
 npm run test:e2e  # 35 comprobaciones E2E en Chromium real con la extensión cargada
+npm run test:live # prueba EN VIVO contra el proveedor real (necesita FREELMAPI_KEY)
+```
+
+`test:live` (`tests/e2e/live.mjs`) carga la extensión en el navegador, le pone la key real y le pide al modelo que corrija un texto con errores. Sirve para validar de punta a punta la key, la red y el prompt:
+
+```bash
+FREELMAPI_KEY=freellmapi-… npm run test:live
+CHROME=/usr/bin/brave-browser FREELMAPI_KEY=… node tests/e2e/live.mjs   # en Brave
 ```
 
 El E2E (`tests/e2e/run.mjs`) es la prueba que importa: arranca Chromium con `--load-extension`, sirve el mock en `127.0.0.1:8899` y verifica de verdad:
