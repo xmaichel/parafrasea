@@ -210,7 +210,7 @@ async function main() {
       } catch {
         return null;
       }
-    }, { timeout: 30000 });
+    }, { timeout: 8000 }).catch(() => []);
 
     // Fallback: los targets del navegador sí listan el service worker de la
     // extensión (a diferencia de /json/list), aunque sin nombre ni estado.
@@ -227,12 +227,18 @@ async function main() {
         : null;
     };
 
-    const mine = installed.find((e) => /parafrasea/i.test(e.name)) || (await discoverByTargets());
+    const mine = (await discoverByTargets().catch(() => null)) || installed.find((e) => /parafrasea/i.test(e.name));
     if (!mine) {
+      let browserName = 'desconocido';
+      try {
+        browserName = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json()).Browser;
+      } catch {}
       throw new Error(
-        'la extensión no aparece en chrome://extensions. Cargadas: ' +
+        `la extensión no aparece cargada bajo ningún método (navegador=${browserName}). ` +
+          'chrome://extensions devolvió: ' +
           JSON.stringify(installed) +
-          ' — en Chrome estable ≥137 --load-extension no funciona: usar Chrome for Testing, Chromium o Brave (CHROME=...).',
+          ' — si es Chrome estable ≥137, --load-extension ya no funciona: ' +
+          'usar Chrome for Testing, Chromium o Brave (variable CHROME).',
       );
     }
     check('La extensión carga', true, `id=${mine.id.slice(0, 8)}… · estado=${mine.state} · avisos=${mine.warnings}`);
