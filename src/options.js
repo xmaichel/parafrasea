@@ -18,6 +18,7 @@ async function load() {
     input.value = settings[key] ?? '';
   }
   $('autoReload').checked = settings.autoReload !== false;
+  $('version').textContent = `Versión instalada: ${chrome.runtime.getManifest().version}`;
 }
 
 function read() {
