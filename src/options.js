@@ -58,8 +58,9 @@ document.addEventListener('DOMContentLoaded', () => {
     setStatus('Buscando…');
     try {
       const res = await chrome.runtime.sendMessage({ type: 'check-update' });
-      if (res?.reloading) setStatus(`Descargando versión ${res.reloading}… la extensión se recarga sola`, 'ok');
+      if (res?.reloading) setStatus(`Aplicando versión ${res.reloading}… la extensión se recarga`, 'ok');
       else if (res?.upToDate) setStatus(`Ya estás en la última (${res.upToDate})`, 'ok');
+      else if (res?.available) setStatus(`Versión ${res.available} disponible: pulsa otra vez para aplicarla`, 'ok');
       else if (res?.skipped) setStatus(`Sin cambios: ${res.skipped}`, 'ok');
       else setStatus(res?.error || 'No se pudo comprobar', 'err');
     } catch (err) {

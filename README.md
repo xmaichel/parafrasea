@@ -65,7 +65,9 @@ Cada push a `main` corre CI (tests unitarios + E2E real en Chrome for Testing); 
 Son dos piezas, y las dos son necesarias:
 
 1. **Traer los archivos nuevos**: `scripts/update.sh` (macOS/Linux) o `scripts/update.ps1` (Windows) hacen `git pull` si la carpeta es un repo, o descargan el zip de la última release si no lo es.
-2. **Recargar la extensión**: al abrir el navegador y cada hora, la extensión compara su versión con la publicada en GitHub y se recarga sola (`chrome.runtime.reload()`) si hay una más nueva. Se controla en *Ajustes → Actualizaciones* y hay un botón **Buscar actualización ahora**.
+2. **Recargar la extensión**: al abrir el navegador y cada hora, la extensión compara su versión con la publicada en GitHub. Si hay una más nueva, se recarga sola (`chrome.runtime.reload()`) y, mientras tanto, muestra un **↑ en el icono**. Se controla en *Ajustes → Actualizaciones* (donde también está la versión instalada y el botón **Buscar actualización ahora**).
+
+> La recarga automática es lo que hace que no tengas que pulsar ↻. Si la desactivas, el ↑ queda como aviso y la versión nueva se aplica al reiniciar Brave o al pulsar el botón. Si alguna vez tras actualizar la extensión aparece desactivada en `brave://extensions`, actívala y desactiva la recarga automática: los archivos quedan intactos.
 
 Programar la pieza 1 (una vez):
 

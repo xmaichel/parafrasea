@@ -196,17 +196,24 @@ const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/xmaichel/parafras
 const UPDATE_ALARM = 'pf-update-check';
 
 export async function checkForUpdate({ force = false, deferReloadMs = 0 } = {}) {
-  if (!force) {
-    const { autoReload } = await chrome.storage.local.get({ autoReload: true });
-    if (autoReload === false) return { skipped: 'desactivado' };
-  }
+  const { autoReload } = await chrome.storage.local.get({ autoReload: true });
 
   const own = chrome.runtime.getManifest().version;
   try {
     const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return { skipped: `HTTP ${res.status}` };
     const remote = (await res.json())?.version;
-    if (!isNewer(remote, own)) return { upToDate: own, remote };
+    if (!isNewer(remote, own)) {
+      await chrome.action.setBadgeText({ text: '' });
+      return { upToDate: own, remote };
+    }
+
+    // Aviso visible aunque la recarga automática esté desactivada.
+    await chrome.action.setBadgeBackgroundColor({ color: '#4f46e5' });
+    await chrome.action.setBadgeText({ text: '↑' });
+    await chrome.action.setTitle({ title: `Parafrasea ${remote} lista para aplicar` });
+
+    if (force === false && autoReload === false) return { available: remote };
 
     // Evita bucles si el disco todavía no tiene los archivos nuevos.
     const { reloadedFor } = await chrome.storage.local.get({ reloadedFor: null });
@@ -227,3 +234,4 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === UPDATE_ALARM) checkForUpdate();
 });
 chrome.runtime.onStartup.addListener(() => checkForUpdate());
+chrome.action.setBadgeText({ text: '' });
